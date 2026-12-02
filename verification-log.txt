@@ -1,0 +1,186 @@
+CLOUD-NATIVE APPLICATION ENGINEERING — CI/CD LAB
+Verification Log
+Repository: https://github.com/JasmanCodes/CAD-Lab-10-CICD
+
+Note:
+This log records the verification commands and outputs observed during the lab.
+GitHub Actions results were verified in the GitHub Actions interface; the relevant
+job outcomes are recorded below. Where the full original terminal transcript was
+not retained, the result is recorded as a verification summary rather than an
+invented terminal transcript.
+
+============================================================
+1. MAVEN BUILD AND JUNIT TESTS
+============================================================
+
+Command:
+mvn -B clean test
+
+Observed result:
+BUILD SUCCESS
+Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+
+============================================================
+2. DOCKER MULTI-STAGE IMAGE AND NON-ROOT USER
+============================================================
+
+Image:
+order-service:1.0.0-local
+
+Command:
+docker exec test-order whoami
+
+Observed output:
+appuser
+
+Cleanup command:
+docker rm -f test-order
+
+Observed output:
+test-order
+
+A subsequent docker exec test-order whoami returned:
+Error response from daemon: No such container: test-order
+
+This final error is expected because the container had already been removed.
+
+============================================================
+3. GITHUB ACTIONS — SUCCESSFUL CI/CD RUN
+============================================================
+
+Workflow:
+Cloud-Native CI/CD Pipeline
+
+Repository:
+JasmanCodes/CAD-Lab-10-CICD
+
+Observed successful job results:
+- Stage 1: Compile & JUnit 5 Quality Gate — Passed
+- Stage 2: Build & Publish Immutable Image — Passed
+- Stage 3: Rolling Deployment & Smoke Verification — Passed
+
+The workflow built and pushed the Docker image to GitHub Container Registry
+using a short Git commit SHA tag, deployed it to an ephemeral k3d cluster,
+and completed the HTTP smoke test.
+
+============================================================
+4. KUBERNETES LOCAL DEPLOYMENT
+============================================================
+
+Cluster:
+local-cicd
+
+Context:
+k3d-local-cicd
+
+Node:
+k3d-local-cicd-server-0
+STATUS: Ready
+
+Deployment rollout command:
+kubectl rollout status deployment/order-service
+
+Observed output:
+deployment "order-service" successfully rolled out
+
+Pod verification command:
+kubectl get pods -l app=order-service
+
+Observed output:
+NAME                            READY   STATUS    RESTARTS
+order-service-8bcdd4784-98xn5   1/1     Running   0
+order-service-8bcdd4784-ntv72   1/1     Running   0
+
+Deployment verification command:
+kubectl get deployment order-service
+
+Observed output:
+NAME            READY   UP-TO-DATE   AVAILABLE
+order-service   2/2     2            2
+
+Application smoke-test command:
+curl http://localhost:8081/api/v1/status
+
+Observed output:
+{"service":"order-service","version":"1.0.0-local","status":"OPERATIONAL"}
+
+Health endpoint:
+curl http://localhost:8081/healthz
+
+Observed output:
+{"probe":"READY"}
+
+============================================================
+5. FAULT-INJECTION / CI QUALITY-GATE TEST
+============================================================
+
+Feature branch:
+test/broken-status
+
+Fault injected:
+Changed application status from OPERATIONAL to DEGRADED in
+src/main/java/com/cloudlab/app/OrderApplication.java without changing
+the JUnit test.
+
+Observed GitHub Actions Pull Request result:
+- Stage 1: Unit Tests — Failed as expected
+- Stage 2: Build & Push — Skipped
+- Stage 3: Kubernetes Deployment — Skipped
+
+Conclusion:
+The automated test gate prevented the faulty change from proceeding to
+container publication and deployment. The Pull Request was not merged.
+
+============================================================
+6. KUBERNETES FAILED-IMAGE ROLLBACK DRILL
+============================================================
+
+Healthy baseline:
+- Two order-service pods were Running and Ready.
+- Deployment rollout completed successfully.
+- Application returned status OPERATIONAL.
+
+Fault injection command:
+kubectl set image deployment/order-service order-service=order-service:broken-tag
+
+Rollback command:
+kubectl rollout undo deployment/order-service
+
+Observed rollback output:
+deployment.apps/order-service rolled back
+
+Post-rollback verification:
+kubectl rollout status deployment/order-service
+
+Observed output:
+deployment "order-service" successfully rolled out
+
+kubectl get pods -l app=order-service
+
+Observed output:
+NAME                            READY   STATUS    RESTARTS
+order-service-8bcdd4784-98xn5   1/1     Running   0
+order-service-8bcdd4784-ntv72   1/1     Running   0
+
+kubectl get deployment order-service
+
+Observed output:
+NAME            READY   UP-TO-DATE   AVAILABLE
+order-service   2/2     2            2
+
+Final application smoke test:
+curl http://localhost:8081/api/v1/status
+
+Observed output:
+{"service":"order-service","version":"1.0.0-local","status":"OPERATIONAL"}
+
+Conclusion:
+The previous healthy ReplicaSet was restored and both application replicas
+returned to Ready state.
+
+============================================================
+END OF VERIFICATION LOG
+============================================================
+
+GitHub repository:
+https://github.com/JasmanCodes/CAD-Lab-10-CICD
